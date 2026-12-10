@@ -11,6 +11,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Locate project
+        id: loc
+        run: |
+          echo "الملفات في المستودع:"
+          find . -not -path './.git/*' -type f | head -40
+          MAIN=$(find . -name main.dart -path '*/lib/*' -not -path './.git/*' | head -1)
+          if [ -z "$MAIN" ]; then
+            echo "::error::lib/main.dart غير موجود في المستودع. فك ضغط app_store.zip وارفع محتواه (lib و pubspec.yaml) وليس ملف zip نفسه."
+            exit 1
+          fi
+          DIR=$(dirname "$(dirname "$MAIN")")
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "المشروع في: $DIR"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,18 +36,22 @@ jobs:
           cache: true
 
       - name: Generate Android platform files
+        working-directory: ${{ steps.loc.outputs.dir }}
         run: |
           cp lib/main.dart /tmp/main.dart
           flutter create --platforms=android --org com.appstore --project-name app_store .
           cp /tmp/main.dart lib/main.dart
           rm -rf test
 
-      - run: flutter pub get
+      - name: Get packages
+        working-directory: ${{ steps.loc.outputs.dir }}
+        run: flutter pub get
 
       - name: Build release APK
+        working-directory: ${{ steps.loc.outputs.dir }}
         run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
         with:
           name: app-store-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ steps.loc.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
