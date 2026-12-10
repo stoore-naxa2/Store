@@ -14,7 +14,7 @@ jobs:
       - name: Unzip project
         id: loc
         run: |
-          ZIP=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | head -1)
+          ZIP=$(find . -maxdepth 2 -iname 'app_store*.zip' -not -path './.git/*' | head -1)
           if [ -n "$ZIP" ]; then
             echo "فك الضغط: $ZIP"
             mkdir -p /tmp/proj
@@ -47,10 +47,61 @@ jobs:
       - name: Generate Android platform files
         working-directory: ${{ steps.loc.outputs.dir }}
         run: |
-          cp lib/main.dart /tmp/main.dart
+          cp -r lib /tmp/lib_bak
+          cp pubspec.yaml /tmp/pubspec_bak.yaml
           flutter create --platforms=android --org com.appstore --project-name app_store .
-          cp /tmp/main.dart lib/main.dart
-          rm -rf test
+          rm -rf lib test
+          cp -r /tmp/lib_bak lib
+          cp /tmp/pubspec_bak.yaml pubspec.yaml
+
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>\n    <application#' "$M"
+          sed -i 's#android:label="[^"]*"#android:label="المتجر"#' "$M"
+
+          KT=$(find android -name MainActivity.kt | head -1)
+          PKG=$(grep -m1 '^package' "$KT")
+          {
+            echo "$PKG"
+            cat <<'KOT'
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Build
+          import android.provider.Settings
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "store/pm")
+                      .setMethodCallHandler { call, result ->
+                          val pkg = call.argument<String>("pkg") ?: ""
+                          when (call.method) {
+                              "isInstalled" -> result.success(
+                                  try { packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false })
+                              "launch" -> {
+                                  val i = packageManager.getLaunchIntentForPackage(pkg)
+                                  if (i != null) { startActivity(i); result.success(true) } else result.success(false)
+                              }
+                              "uninstall" -> {
+                                  startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
+                                  result.success(true)
+                              }
+                              "canInstall" -> result.success(
+                                  if (Build.VERSION.SDK_INT >= 26) packageManager.canRequestPackageInstalls() else true)
+                              "installSettings" -> {
+                                  startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                      Uri.parse("package:$packageName")))
+                                  result.success(true)
+                              }
+                              else -> result.notImplemented()
+                          }
+                      }
+              }
+          }
+          KOT
+          } > "$KT"
 
       - name: Get packages
         working-directory: ${{ steps.loc.outputs.dir }}
@@ -58,7 +109,7 @@ jobs:
 
       - name: Build release APK
         working-directory: ${{ steps.loc.outputs.dir }}
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=API_URL=${{ vars.API_URL }}
 
       - uses: actions/upload-artifact@v4
         with:
