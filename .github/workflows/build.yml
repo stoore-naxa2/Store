@@ -11,14 +11,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Locate project
+      - name: Unzip project
         id: loc
         run: |
-          echo "الملفات في المستودع:"
-          find . -not -path './.git/*' -type f | head -40
-          MAIN=$(find . -name main.dart -path '*/lib/*' -not -path './.git/*' | head -1)
+          ZIP=$(find . -maxdepth 2 -iname '*.zip' -not -path './.git/*' | head -1)
+          if [ -n "$ZIP" ]; then
+            echo "فك الضغط: $ZIP"
+            mkdir -p /tmp/proj
+            unzip -q -o "$ZIP" -d /tmp/proj
+          else
+            echo "لا يوجد zip، سأستخدم ملفات المستودع مباشرة"
+            mkdir -p /tmp/proj
+            cp -r . /tmp/proj/
+          fi
+          MAIN=$(find /tmp/proj -name main.dart -path '*/lib/*' | head -1)
           if [ -z "$MAIN" ]; then
-            echo "::error::lib/main.dart غير موجود في المستودع. فك ضغط app_store.zip وارفع محتواه (lib و pubspec.yaml) وليس ملف zip نفسه."
+            echo "::error::لم أجد lib/main.dart. الملفات الموجودة:"
+            find /tmp/proj -type f | head -40
             exit 1
           fi
           DIR=$(dirname "$(dirname "$MAIN")")
@@ -33,7 +42,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
+          cache: false
 
       - name: Generate Android platform files
         working-directory: ${{ steps.loc.outputs.dir }}
